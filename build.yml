@@ -1,0 +1,69 @@
+name: Gerar APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Instalar Capacitor
+        run: npm install
+      - name: Preparar o jogo (funciona offline)
+        run: |
+          mkdir www
+          H=$(ls *.html | head -n1)
+          cp "$H" www/index.html
+          cp node_modules/three/build/three.min.js node_modules/three/examples/js/objects/Reflector.js www/
+          sed -i 's#https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js#three.min.js#; s#https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js#Reflector.js#' www/index.html
+      - name: Criar projeto Android
+        run: |
+          npx cap add android
+          sed -i 's/<activity$/<activity android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+          cat > android/app/src/main/java/com/jasoncity/levies/MainActivity.java <<'JAVA'
+          package com.jasoncity.levies;
+
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+            @Override
+            public void onCreate(Bundle state) {
+              super.onCreate(state);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              fullscreen();
+            }
+            @Override
+            public void onWindowFocusChanged(boolean focus) {
+              super.onWindowFocusChanged(focus);
+              if (focus) fullscreen();
+            }
+            private void fullscreen() {
+              WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+              c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+              c.hide(WindowInsetsCompat.Type.systemBars());
+            }
+          }
+          JAVA
+          npx cap sync android
+      - name: Compilar APK
+        run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Publicar para download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk JCL1.apk
+          gh release create "v${{ github.run_number }}" JCL1.apk --title "JCL 1 - versão ${{ github.run_number }}" --notes "APK para Android"
